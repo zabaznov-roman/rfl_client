@@ -95,6 +95,7 @@ jobs:
           DXSDK_LIB: ${{ steps.deps.outputs.dxsdk_lib }}
         run: |
           call "%VC6_ROOT%\Bin\VCVARS32.BAT" x86
+          if not exist "..\Bin" mkdir "..\Bin"
           python ..\.github\scripts\gen_nmake_makes.py --dsp RF_Online.dsp --cfg "%CLIENT_CFG%" --extra-include "..\R3Engine" --extra-include "..\R3Engine\1stclass" --extra-include "..\R3Engine\2ndclass" --extra-include "..\R3Engine\common" --extra-include "..\R3Engine\extension" --extra-include "%DXSDK_INC%" --extra-libpath "..\R3Engine" --extra-libpath "%DXSDK_LIB%" --out ..\ci_client.mak
           nmake /nologo /f ..\ci_client.mak
 

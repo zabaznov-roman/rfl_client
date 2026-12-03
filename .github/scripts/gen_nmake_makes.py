@@ -16,19 +16,55 @@ import os
 import re
 
 
+def resolve_case(root, rel):
+    """Разрешить путь rel (в стиле dsp, слэши/обратные слэши) с фактическим
+    регистром файлов и каталогов под root. Возвращает нормализованный путь
+    вида 'a/B/c.cpp' или None, если файла нет. Нужно потому, что checkout на
+    Linux чувствителен к регистру, а .dsp ссылается на файлы в другом регистре."""
+    parts = rel.replace("\\", "/").split("/")
+    parts = [p for p in parts if p not in ("", ".")]
+    cur = root
+    out = []
+    for i, p in enumerate(parts):
+        try:
+            entries = os.listdir(cur)
+        except OSError:
+            return None
+        if p in entries:
+            actual = p
+        else:
+            low = p.lower()
+            matches = [e for e in entries if e.lower() == low]
+            if len(matches) != 1:
+                return None
+            actual = matches[0]
+        out.append(actual)
+        cur = os.path.join(cur, actual)
+    return "/".join(out)
+
+
 def parse_dsp(path, cfg_name):
     txt = open(path, "r", errors="ignore").read().replace("\r\n", "\n").replace("\r", "\n")
 
+    proj_root = os.path.dirname(os.path.abspath(path))
     sources = [m.group(1).strip().strip('"') for m in re.finditer(r"SOURCE=(.*)", txt)]
     seen, cpps = set(), []
+    unresolved = []
     for s in sorted(set(sources)):
         if s.lower().endswith(".cpp") and s not in seen:
             seen.add(s)
-            cpps.append(s)
+            resolved = resolve_case(proj_root, s)
+            if resolved is None:
+                unresolved.append(s)
+                resolved = s.replace("\\", "/").lstrip("./")
+            cpps.append(resolved)
+    if unresolved:
+        print("[gen_nmake] WARNING: %d SOURCE не найдены даже без учёта регистра: %s"
+              % (len(unresolved), unresolved[:5]))
     rcfile = None
     for s in sorted(set(sources)):
         if s.lower().endswith(".rc"):
-            rcfile = s
+            rcfile = resolve_case(proj_root, s) or s.replace("\\", "/").lstrip("./")
             break
 
     blocks, cur, buf = {}, None, []
@@ -113,7 +149,8 @@ def main():
     a("TARGET=%s" % target)
     a("OBJS=%s" % objs)
     if d["rc"]:
-        res = os.path.splitext(d["rc"])[0] + ".res"
+        rc_norm = d["rc"].replace("\\", "/").lstrip("./")
+        res = os.path.join(obj_dir, os.path.splitext(os.path.basename(rc_norm))[0] + ".res")
         a("RES=%s" % res)
         a("OBJS=$(OBJS) $(RES)")
     a("")
@@ -138,8 +175,10 @@ def main():
     a("\tcl.exe $(CPPFLAGS) /c /Fo\"$(OBJDIR)/$(@F)\" $<")
     if d["rc"]:
         a("")
-        a(".rc.res:")
-        a("\trc.exe %s /fo \"$@\" $<" % d["rsc_flags"])
+        # явное правило: rc-файл может лежать в корне проекта, а .res идёт в OBJDIR
+        a("\"%s\": \"%s\"" % (os.path.join(obj_dir, os.path.basename(rc_norm)), d["rc"]))
+        a("\t-if not exist \"$(OBJDIR)\" mkdir \"$(OBJDIR)\"")
+        a("\trc.exe %s /fo \"$@\" \"%s\"" % (d["rsc_flags"], d["rc"]))
     a("")
     a("clean:")
     a("\t-if exist \"$(OBJDIR)\" rmdir /s /q \"$(OBJDIR)\"")
